@@ -23,6 +23,7 @@ import { apiService } from '../api/apiService';
 import NetInfo from '@react-native-community/netinfo';
 import { StationItem, VendorFileType, VendorProfile, DEFAULT_FILE_TYPES } from '../types';
 import { AnnexureModal } from './AnnexureModal';
+import { isAnnexureFileType, verifyAnnexurePhoto } from '../services/annexureService';
 import {
   saveDraftPhoto,
   saveDraftHardwareDetails,
@@ -126,10 +127,7 @@ export const isResilientSerialType = (type: VendorFileType): boolean => {
 
 export const isAnnexure11Type = (type: VendorFileType): boolean => {
   if (!type) return false;
-  const id = Number(type.VendorFileTypeId);
-  if (id === 7) return true;
-  const name = (type.VendorFileTypeName || '').toLowerCase().replace(/[\s_\-]/g, '');
-  return name.includes('annexure11') || name.includes('annexure');
+  return isAnnexureFileType(type.VendorFileTypeId, type.VendorFileTypeName);
 };
 
 /**
@@ -295,71 +293,36 @@ export const checkSubstationProximity = (
 };
 
 /**
- * Automatically builds the audit remarks string in the background based on all attached photo geo-tags
+ * Combines user-entered remarks with the upload-time GPS Lat/Long coordinates.
  */
-export const buildAutomaticRemarks = (
-  station: StationItem,
+export const buildRemarksWithUploadCoords = (
+  userRemarks: string,
+  uploadCoords: { latitude: number; longitude: number } | null,
   selectedFiles: SelectedFileMap,
+  stationName: string,
 ): string => {
-  const fileKeys = Object.keys(selectedFiles).map(Number);
-  const subLat = parseFloat(String(station.Latitude || '').trim());
-  const subLon = parseFloat(String(station.Longitude || '').trim());
-  const hasSubCoords = !isNaN(subLat) && !isNaN(subLon) && (subLat !== 0 || subLon !== 0);
+  const cleanRemarks = (userRemarks || '').trim();
+  let lat: number | null = uploadCoords ? uploadCoords.latitude : null;
+  let lon: number | null = uploadCoords ? uploadCoords.longitude : null;
 
-  const photoPoints: {
-    fileTypeId: number;
-    lat: number;
-    lon: number;
-    distance: number | null;
-    isWithin: boolean;
-    address: string;
-  }[] = [];
-
-  for (const key of fileKeys) {
-    const assets = selectedFiles[key] || [];
-    for (const asset of assets) {
-      if (asset?.geoTag) {
-        const distance = hasSubCoords
-          ? calculateDistanceMeters(subLat, subLon, asset.geoTag.latitude, asset.geoTag.longitude)
-          : null;
-        photoPoints.push({
-          fileTypeId: key,
-          lat: asset.geoTag.latitude,
-          lon: asset.geoTag.longitude,
-          distance,
-          isWithin: distance !== null ? distance <= 300 : false,
-          address: asset.geoTag.address,
-        });
+  if (lat === null || lon === null) {
+    for (const key of Object.keys(selectedFiles)) {
+      const assets = selectedFiles[Number(key)] || [];
+      const found = assets.find(a => !!a?.geoTag);
+      if (found?.geoTag) {
+        lat = found.geoTag.latitude;
+        lon = found.geoTag.longitude;
+        break;
       }
     }
   }
 
-  if (photoPoints.length === 0) {
-    return `Installation completed for ${station.Station}.`;
+  if (lat !== null && lon !== null) {
+    const coordStr = `Lat: ${lat.toFixed(5)}, Long: ${lon.toFixed(5)}`;
+    return cleanRemarks ? `${cleanRemarks} | ${coordStr}` : coordStr;
   }
 
-  if (!hasSubCoords) {
-    const p = photoPoints[0];
-    return `Photo GPS: (${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}). Substation GPS not configured in system. Location: ${p.address}`;
-  }
-
-  const validDistances = photoPoints
-    .map(p => p.distance)
-    .filter((d): d is number => d !== null);
-
-  const minDistance = Math.min(...validDistances);
-  const maxDistance = Math.max(...validDistances);
-  const avgDistance = Math.round(
-    validDistances.reduce((sum, d) => sum + d, 0) / validDistances.length,
-  );
-  const allWithin = photoPoints.every(p => p.isWithin);
-
-  const radiusStatus = allWithin
-    ? `Verified within 300m radius (Distance: ${avgDistance}m)`
-    : `Captured outside 300m radius (Distance: ${avgDistance}m)`;
-
-  const p0 = photoPoints[0];
-  return `${radiusStatus}. Photo GPS: (${p0.lat.toFixed(5)}, ${p0.lon.toFixed(5)}). Substation GPS: (${subLat.toFixed(5)}, ${subLon.toFixed(5)}). Location: ${p0.address}`;
+  return cleanRemarks || `Installation completed for ${stationName}.`;
 };
 
 // Reverse-geocode using OpenStreetMap Nominatim (free, no API key needed)
@@ -553,6 +516,7 @@ export const InstallationProofSection: React.FC<InstallationProofSectionProps> =
   const [geoTaggingId, setGeoTaggingId] = useState<number | null>(null);
   const [viewingPhoto, setViewingPhoto] = useState<ViewingPhotoInfo | null>(null);
   const [showAnnexureModal, setShowAnnexureModal] = useState<boolean>(false);
+  const [remarks, setRemarks] = useState<string>('');
 
   // Hardware serial numbers & switch firmware state (auto-restored from SQLite cache)
   const rawStationPass =
@@ -661,6 +625,16 @@ export const InstallationProofSection: React.FC<InstallationProofSectionProps> =
               setSwitchPassword(sp);
             }
           }
+          if (draft.remarks && draft.remarks.trim().length > 0) {
+            const savedRem = draft.remarks.trim();
+            const isLegacyAuto =
+              savedRem.startsWith('Verified within 300m radius') ||
+              savedRem.startsWith('Captured outside 300m radius') ||
+              savedRem.startsWith('Photo GPS:');
+            if (!isLegacyAuto) {
+              setRemarks(savedRem);
+            }
+          }
           setIsDraftRestored(true);
         } else {
           // No SQLite draft: ensure populated from API
@@ -739,6 +713,11 @@ export const InstallationProofSection: React.FC<InstallationProofSectionProps> =
       switchFirmwareNumber,
       switchPassword: text,
     });
+  };
+
+  const handleRemarksChange = (text: string) => {
+    setRemarks(text);
+    saveDraftRemarks(station.ExcelDataId, currentVendor.VendorId, text);
   };
 
   useEffect(() => {
@@ -848,6 +827,18 @@ export const InstallationProofSection: React.FC<InstallationProofSectionProps> =
     });
   };
 
+  const getUploadLocationFast = (): Promise<{ latitude: number; longitude: number } | null> => {
+    return new Promise(resolve => {
+      Geolocation.getCurrentPosition(
+        position => {
+          resolve({ latitude: position.coords.latitude, longitude: position.coords.longitude });
+        },
+        () => resolve(null),
+        { enableHighAccuracy: true, timeout: 3500, maximumAge: 60000 },
+      );
+    });
+  };
+
   const handleTakePhoto = async (type: VendorFileType) => {
     const existingPhotos = selectedFiles[type.VendorFileTypeId] || [];
     if (existingPhotos.length >= 5) {
@@ -887,6 +878,21 @@ export const InstallationProofSection: React.FC<InstallationProofSectionProps> =
 
         try {
           const rawUri = ensureFileUri(asset.uri);
+
+          // Enforce OCR + Blue KPTCL Seal verification before attaching Annexure-11
+          if (isAnnexure11Type(type)) {
+            try {
+              await verifyAnnexurePhoto(rawUri, station);
+            } catch (verifyErr: any) {
+              Alert.alert(
+                'Annexure Verification Failed',
+                verifyErr?.message ||
+                  'Could not verify station match and blue KPTCL seal on the Annexure-11 photo. Please retake clearly.',
+              );
+              return;
+            }
+          }
+
           const rawSize = asset.fileSize || 0;
           const isLarge = rawSize > 850 * 1024;
 
@@ -951,10 +957,6 @@ export const InstallationProofSection: React.FC<InstallationProofSectionProps> =
               },
             );
 
-            // Automatically record 300m geo-fence proximity remarks in SQLite draft in background
-            const autoRemarks = buildAutomaticRemarks(station, updatedFiles);
-            saveDraftRemarks(station.ExcelDataId, currentVendor.VendorId, autoRemarks);
-
             return updatedFiles;
           });
         } finally {
@@ -990,8 +992,6 @@ export const InstallationProofSection: React.FC<InstallationProofSectionProps> =
         );
       }
 
-      const autoRemarks = buildAutomaticRemarks(station, updated);
-      saveDraftRemarks(station.ExcelDataId, currentVendor.VendorId, autoRemarks);
       return updated;
     });
 
@@ -1013,8 +1013,6 @@ export const InstallationProofSection: React.FC<InstallationProofSectionProps> =
             setSelectedFiles(prev => {
               const updated = { ...prev };
               delete updated[fileTypeId];
-              const autoRemarks = buildAutomaticRemarks(station, updated);
-              saveDraftRemarks(station.ExcelDataId, currentVendor.VendorId, autoRemarks);
               return updated;
             });
             removeDraftPhoto(station.ExcelDataId, currentVendor.VendorId, fileTypeId);
@@ -1066,8 +1064,18 @@ export const InstallationProofSection: React.FC<InstallationProofSectionProps> =
         }
       }
 
-      // Automated 300m geo-fence verification remarks
-      const submissionRemarks = buildAutomaticRemarks(station, selectedFiles);
+      // Concatenate user-entered remarks with upload-time Lat/Long
+      let uploadCoords: { latitude: number; longitude: number } | null = null;
+      const hasLocPermForUpload = await requestLocationPermission();
+      if (hasLocPermForUpload) {
+        uploadCoords = await getUploadLocationFast();
+      }
+      const submissionRemarks = buildRemarksWithUploadCoords(
+        remarks,
+        uploadCoords,
+        selectedFiles,
+        station.Station,
+      );
 
       const workerName =
         currentVendor.UserName ||
@@ -1175,6 +1183,7 @@ export const InstallationProofSection: React.FC<InstallationProofSectionProps> =
           setResilientSerialNumber('');
           setSwitchFirmwareNumber('');
           setSwitchPassword('');
+          setRemarks('');
 
           Alert.alert(
             'Submission Successful! 🎉',
@@ -1232,6 +1241,7 @@ export const InstallationProofSection: React.FC<InstallationProofSectionProps> =
         setResilientSerialNumber('');
         setSwitchFirmwareNumber('');
         setSwitchPassword('');
+        setRemarks('');
 
         Alert.alert(
           'Stored in Local DB! 📁',
@@ -1788,6 +1798,24 @@ export const InstallationProofSection: React.FC<InstallationProofSectionProps> =
             Substation coordinates not provided in system. Captured photo GPS will be logged directly.
           </Text>
         )}
+      </View>
+
+      {/* Manual Remarks Input Card (Upload Lat/Long concatenated on submit) */}
+      <View style={styles.remarksCard}>
+        <Text style={styles.remarksCardTitle}>📝 Installation Remarks</Text>
+        <TextInput
+          style={styles.remarksInput}
+          placeholder="Enter installation remarks..."
+          placeholderTextColor="#94A3B8"
+          value={remarks}
+          onChangeText={handleRemarksChange}
+          multiline={true}
+          numberOfLines={3}
+          textAlignVertical="top"
+        />
+        <Text style={styles.remarksHelperText}>
+          📍 Your current upload Lat/Long will be automatically appended when submitting.
+        </Text>
       </View>
 
       {/* Submit Button */}
@@ -2658,6 +2686,36 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: '#059669',
     marginLeft: 8,
+  },
+  remarksCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 12,
+    padding: 14,
+    marginBottom: 14,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    gap: 8,
+  },
+  remarksCardTitle: {
+    fontSize: 13.5,
+    fontWeight: '700',
+    color: '#1E293B',
+  },
+  remarksInput: {
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1.5,
+    borderColor: '#CBD5E1',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 14,
+    color: '#0F172A',
+    minHeight: 82,
+    lineHeight: 20,
+  },
+  remarksHelperText: {
+    fontSize: 11,
+    color: '#64748B',
   },
   geoTagBanner: {
     flexDirection: 'row',

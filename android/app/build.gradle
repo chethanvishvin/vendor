@@ -18,12 +18,16 @@ android {
 
     namespace "com.vp"
 
+    androidResources {
+        noCompress += "tflite"
+    }
+
     defaultConfig {
         applicationId "com.vp"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 12
-        versionName "2.2"
+        versionCode 14
+        versionName "2.4"
     }
 
     signingConfigs {
@@ -41,7 +45,7 @@ android {
             )
 
             if (!propsFile.exists()) {
-                throw new GradleException(
+                throw new IllegalStateException(
                     "Missing user Gradle properties file: ${propsFile}"
                 )
             }
@@ -56,7 +60,7 @@ android {
             )
 
             if (!keystoreName) {
-                throw new GradleException(
+                throw new IllegalStateException(
                     "VENDOR_UPLOAD_STORE_FILE is missing"
                 )
             }
@@ -64,7 +68,7 @@ android {
             def keystoreFile = file(keystoreName)
 
             if (!keystoreFile.exists()) {
-                throw new GradleException(
+                throw new IllegalStateException(
                     "Release keystore not found: ${keystoreFile}"
                 )
             }
@@ -80,7 +84,7 @@ android {
             )
 
             if (!storePass || !keyName || !keyPass) {
-                throw new GradleException(
+                throw new IllegalStateException(
                     "Release signing properties are incomplete"
                 )
             }
@@ -140,6 +144,8 @@ android {
 
 dependencies {
     implementation("com.facebook.react:react-android")
+    implementation("com.google.mlkit:text-recognition:16.0.1")
+    implementation("org.tensorflow:tensorflow-lite:2.16.1")
 
     if (hermesEnabled.toBoolean()) {
         implementation("com.facebook.react:hermes-android")

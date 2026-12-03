@@ -12,6 +12,7 @@ class VendorUpdatePackage : ReactPackage {
         return listOf(
             VendorUpdateModule(reactContext),
             AnnexurePdfModule(reactContext),
+            AnnexureVerificationModule(reactContext),
             SwitchFilesModule(reactContext)
         )
     }

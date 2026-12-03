@@ -1,6 +1,6 @@
-import { NativeModules, Platform, Share, Alert } from 'react-native';
+import { NativeModules, Platform, Share } from 'react-native';
 
-const { AnnexurePdfModule } = NativeModules;
+const { AnnexurePdfModule, AnnexureVerificationModule } = NativeModules;
 
 export const DEFAULT_DWA_NO = '0228 | B31/SEE(IT)/EE(IT-4)/AEE3/76452/1/2026-2027';
 export const DEFAULT_DWA_DATE = '02 JUL 2026';
@@ -10,6 +10,8 @@ export interface StationAnnexureItem {
   officeDescription?: string;
   address?: string;
   voltageClass?: string;
+  zone?: string;
+  circle?: string;
 }
 
 export interface AnnexureOptions {
@@ -21,6 +23,7 @@ export interface AnnexureOptions {
   engineerName?: string;
   division?: string;
   circle?: string;
+  zone?: string;
 }
 
 export interface AnnexureGenerateResult {
@@ -38,6 +41,77 @@ export interface AnnexureDownloadResult {
   fileName: string;
   message: string;
   pageCount?: number;
+}
+
+export interface AnnexureVerifyResult {
+  verified: boolean;
+  hasSeal?: boolean;
+  hasSignature?: boolean;
+  detectionEngine?: string;
+  signatureConfidence?: number;
+  sealConfidence?: number;
+  stationName?: string;
+  totalBluePixels?: number;
+  bestWindowBluePixels?: number;
+  clusterWidth?: number;
+  clusterHeight?: number;
+  activeSubCells?: number;
+  message: string;
+}
+
+/**
+ * Returns true if the given file category represents Annexure-11.
+ */
+export function isAnnexureFileType(
+  fileTypeId?: number | null,
+  fileTypeName?: string | null,
+): boolean {
+  if (Number(fileTypeId) === 7) return true;
+  const norm = (fileTypeName || '').toLowerCase();
+  return norm.includes('annexure');
+}
+
+/**
+ * Runs on-device ML Kit OCR + blue KPTCL station seal verification on a captured Annexure-11 photo.
+ * Verifies:
+ * 1. The document is an Annexure-11 Work Completion Certificate.
+ * 2. It matches the target station.
+ * 3. A blue KPTCL office seal (and accompanying signature) is present below clause b.
+ * Throws an Error with a user-facing reason if verification fails.
+ */
+export async function verifyAnnexurePhoto(
+  imageUri: string,
+  station?: {
+    Station?: string;
+    Zone?: string;
+    Circle?: string;
+    ExcelDataId?: number;
+  },
+): Promise<AnnexureVerifyResult> {
+  if (Platform.OS !== 'android' || !AnnexureVerificationModule?.verifyAnnexurePhoto) {
+    throw new Error(
+      'Annexure verification module is unavailable on this build. Please update or rebuild the Android app.',
+    );
+  }
+
+  try {
+    const res = await AnnexureVerificationModule.verifyAnnexurePhoto(imageUri, {
+      stationName: station?.Station || '',
+      zone: station?.Zone || '',
+      circle: station?.Circle || '',
+      excelDataId: station?.ExcelDataId || 0,
+    });
+    if (!res?.verified) {
+      throw new Error(
+        res?.message || 'Annexure-11 verification failed. Please retake a clear photo showing the signed and sealed document.',
+      );
+    }
+    return res;
+  } catch (err: any) {
+    throw new Error(
+      err?.message || 'Annexure-11 verification failed. Ensure the station matches and the blue KPTCL seal is clearly visible.',
+    );
+  }
 }
 
 /**
@@ -82,6 +156,20 @@ export function formatOfficeDescription(address?: string, stationName?: string):
   return '.....................................';
 }
 
+/**
+ * Formats the subject office text by placing Zone and Circle before the office description.
+ */
+export function formatSubjectOfficeText(
+  officeDesc?: string,
+  zone?: string,
+  circle?: string,
+): string {
+  const cleanZone = (zone || '').trim();
+  const cleanCircle = (circle || '').trim();
+  const cleanOffice = (officeDesc || '').trim();
+  return [cleanZone, cleanCircle, cleanOffice].filter(Boolean).join(', ');
+}
+
 function buildPayload(options: AnnexureOptions) {
   const stationsPayload =
     options.stations && options.stations.length > 0
@@ -89,6 +177,8 @@ function buildPayload(options: AnnexureOptions) {
           substationName: s.substationName || 'Substation',
           officeDescription:
             s.officeDescription || formatOfficeDescription(s.address, s.substationName),
+          zone: s.zone || '',
+          circle: s.circle || '',
         }))
       : undefined;
 
@@ -101,7 +191,8 @@ function buildPayload(options: AnnexureOptions) {
     date: options.date || DEFAULT_DWA_DATE,
     engineerName: options.engineerName || '',
     division: options.division || '',
-    circle: options.circle || '',
+    circle: options.circle || stationsPayload?.[0]?.circle || '',
+    zone: options.zone || stationsPayload?.[0]?.zone || '',
   };
 }
 
@@ -143,6 +234,11 @@ export async function shareAnnexurePdf(options: AnnexureOptions): Promise<boolea
 
   // Fallback for non-Android / environments without native module
   const officeDesc = payload.officeDescription || payload.substationName;
+  const subjectOfficeText = formatSubjectOfficeText(
+    officeDesc,
+    payload.zone,
+    payload.circle,
+  );
   const message = [
     'Annexure - 11',
     'Work Completion Certificate for Part-1 Portion',
@@ -153,7 +249,7 @@ export async function shareAnnexurePdf(options: AnnexureOptions): Promise<boolea
     'Corporate Office, KPTCL,',
     'Indhana Bhavan, Racecourse Road, Bengaluru-09.',
     '',
-    `Sub: Work Completion Certificate for the office of ${officeDesc}`,
+    `Sub: Work Completion Certificate for the office of ${subjectOfficeText}`,
     `Ref:DWA No: ${payload.dwaNo}`,
     `Dated: ${payload.date}`,
     '',

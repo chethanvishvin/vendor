@@ -27,6 +27,7 @@ import {
   DEFAULT_FILE_TYPES,
 } from '../types';
 import { getCachedFileTypes, ensureFileUri } from '../db/sqliteService';
+import { isAnnexureFileType, verifyAnnexurePhoto } from '../services/annexureService';
 
 interface ReUploadPhotoModalProps {
   visible: boolean;
@@ -329,6 +330,20 @@ export const ReUploadPhotoModal: React.FC<ReUploadPhotoModalProps> = ({
             const selectedCategory = categories.find(c => c.VendorFileTypeId === selectedFileTypeId);
             const catName = selectedCategory?.VendorFileTypeName || `Type #${selectedFileTypeId}`;
             const rawUri = ensureFileUri(asset.uri);
+
+            if (isAnnexureFileType(selectedFileTypeId, catName)) {
+              try {
+                await verifyAnnexurePhoto(rawUri, station);
+              } catch (verifyErr: any) {
+                Alert.alert(
+                  'Annexure Verification Failed',
+                  verifyErr?.message ||
+                    'Could not verify station match and blue KPTCL seal on the Annexure-11 photo. Please retake clearly.',
+                );
+                return;
+              }
+            }
+
             const isLarge = (asset.fileSize || 0) > 850 * 1024;
             let finalUri = rawUri;
             let geoTag: GeoTag | null = null;
@@ -403,10 +418,25 @@ export const ReUploadPhotoModal: React.FC<ReUploadPhotoModalProps> = ({
             }
 
             const newPhotos: ReUploadPhotoItem[] = [];
+            const isAnnexureCat = isAnnexureFileType(selectedFileTypeId, catName);
             for (let i = 0; i < response.assets.length; i++) {
               const asset = response.assets[i];
               if (!asset.uri) continue;
               const rawUri = ensureFileUri(asset.uri);
+
+              if (isAnnexureCat) {
+                try {
+                  await verifyAnnexurePhoto(rawUri, station);
+                } catch (verifyErr: any) {
+                  Alert.alert(
+                    'Annexure Verification Failed',
+                    verifyErr?.message ||
+                      'Could not verify station match and blue KPTCL seal on the selected Annexure-11 image.',
+                  );
+                  continue;
+                }
+              }
+
               const isLarge = (asset.fileSize || 0) > 850 * 1024;
               let finalUri = rawUri;
               if (geoTag) {

@@ -59,8 +59,24 @@ class AnnexurePdfModule(private val reactContext: ReactApplicationContext) :
 
     data class StationPdfItem(
         val substationName: String,
-        val officeDescription: String?
+        val officeDescription: String?,
+        val zone: String? = null,
+        val circle: String? = null
     )
+
+    private fun formatSubjectOfficeText(
+        substationName: String,
+        officeDescription: String?,
+        zone: String?,
+        circle: String?
+    ): String {
+        val officeText = if (!officeDescription.isNullOrBlank()) officeDescription.trim() else substationName.trim()
+        return listOfNotNull(
+            zone?.trim()?.takeIf { it.isNotEmpty() },
+            circle?.trim()?.takeIf { it.isNotEmpty() },
+            officeText.takeIf { it.isNotEmpty() }
+        ).joinToString(", ")
+    }
 
     private fun extractStationItems(options: ReadableMap): List<StationPdfItem> {
         val list = mutableListOf<StationPdfItem>()
@@ -71,14 +87,18 @@ class AnnexurePdfModule(private val reactContext: ReactApplicationContext) :
                     val map = arr.getMap(i)
                     val name = if (map?.hasKey("substationName") == true) map.getString("substationName") ?: "Substation" else "Substation"
                     val desc = if (map?.hasKey("officeDescription") == true) map.getString("officeDescription") else null
-                    list.add(StationPdfItem(name, desc))
+                    val zone = if (map?.hasKey("zone") == true) map.getString("zone") else null
+                    val circle = if (map?.hasKey("circle") == true) map.getString("circle") else null
+                    list.add(StationPdfItem(name, desc, zone, circle))
                 }
             }
         }
         if (list.isEmpty()) {
             val name = options.getString("substationName") ?: "Substation"
             val desc = if (options.hasKey("officeDescription")) options.getString("officeDescription") else null
-            list.add(StationPdfItem(name, desc))
+            val zone = if (options.hasKey("zone")) options.getString("zone") else null
+            val circle = if (options.hasKey("circle")) options.getString("circle") else null
+            list.add(StationPdfItem(name, desc, zone, circle))
         }
         return list
     }
@@ -92,6 +112,8 @@ class AnnexurePdfModule(private val reactContext: ReactApplicationContext) :
         printableWidth: Int,
         substationName: String,
         officeDescription: String?,
+        zone: String?,
+        circle: String?,
         dwaNo: String,
         dateStr: String
     ) {
@@ -183,13 +205,13 @@ class AnnexurePdfModule(private val reactContext: ReactApplicationContext) :
         val toText = "To\nThe Superintending Engineer (IT),\nCorporate Office, KPTCL,\nIndhana Bhavan, Racecourse Road,\nBengaluru-09."
         drawTextBlock(toText, toPaint, printableWidth, Layout.Alignment.ALIGN_NORMAL, startX = marginHorizontal, extraSpacing = 18f)
 
-        // 5. Subject with Station Address & Name in Bracket (flush left, matching PDF)
+        // 5. Subject with Zone, Circle, and Station Address & Name in Bracket (flush left, matching PDF)
         val subjectPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = serifBold
             textSize = 10.5f
             color = Color.BLACK
         }
-        val officeText = if (!officeDescription.isNullOrBlank()) officeDescription.trim() else substationName.trim()
+        val officeText = formatSubjectOfficeText(substationName, officeDescription, zone, circle)
         val subLine = "Sub: Work Completion Certificate for the office of $officeText"
         drawTextBlock(subLine, subjectPaint, printableWidth, Layout.Alignment.ALIGN_NORMAL, startX = marginHorizontal, extraSpacing = 5f)
 
@@ -252,6 +274,8 @@ class AnnexurePdfModule(private val reactContext: ReactApplicationContext) :
                 printableWidth,
                 item.substationName,
                 item.officeDescription,
+                item.zone,
+                item.circle,
                 dwaNo,
                 dateStr
             )
@@ -282,7 +306,9 @@ class AnnexurePdfModule(private val reactContext: ReactApplicationContext) :
         val refDate = if (dateStr.isNotBlank()) dateStr.trim() else DEFAULT_DWA_DATE
 
         val pagesHtml = items.map { item ->
-            val officeText = if (!item.officeDescription.isNullOrBlank()) item.officeDescription.trim() else item.substationName.trim()
+            val officeText = android.text.TextUtils.htmlEncode(
+                formatSubjectOfficeText(item.substationName, item.officeDescription, item.zone, item.circle)
+            )
             """
             <div class="page">
               <div class="text-center font-bold title">Annexure - 11</div>

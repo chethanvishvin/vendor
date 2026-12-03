@@ -16,6 +16,7 @@ import {
   DEFAULT_DWA_NO,
   DEFAULT_DWA_DATE,
   formatOfficeDescription,
+  formatSubjectOfficeText,
   generateAnnexurePdf,
   downloadAnnexurePdf,
   shareAnnexurePdf,
@@ -60,8 +61,26 @@ export const AnnexureModal: React.FC<AnnexureModalProps> = ({
     return formatOfficeDescription(activeStation.SubStationAddress, activeStation.Station);
   }, [activeStation]);
 
+  const defaultZone = useMemo(() => {
+    return ((activeStation as any)?.Zone || (activeStation as any)?.zone || '').trim();
+  }, [activeStation]);
+
+  const defaultCircle = useMemo(() => {
+    return ((activeStation as any)?.Circle || (activeStation as any)?.circle || '').trim();
+  }, [activeStation]);
+
   const [customDescriptions, setCustomDescriptions] = useState<Record<number, string>>({});
+  const [customZones, setCustomZones] = useState<Record<number, string>>({});
+  const [customCircles, setCustomCircles] = useState<Record<number, string>>({});
+
   const activeOfficeDescription = customDescriptions[safeIndex] ?? defaultOfficeDescription;
+  const activeZone = customZones[safeIndex] ?? defaultZone;
+  const activeCircle = customCircles[safeIndex] ?? defaultCircle;
+
+  const subjectOfficeText = useMemo(
+    () => formatSubjectOfficeText(activeOfficeDescription, activeZone, activeCircle),
+    [activeOfficeDescription, activeZone, activeCircle],
+  );
 
   const [dwaNo, setDwaNo] = useState(DEFAULT_DWA_NO);
   const [certDate, setCertDate] = useState(DEFAULT_DWA_DATE);
@@ -88,6 +107,8 @@ export const AnnexureModal: React.FC<AnnexureModalProps> = ({
           officeDescription: (customDescriptions[idx] ?? formatOfficeDescription(st.SubStationAddress, st.Station)).trim(),
           address: st.SubStationAddress || '',
           voltageClass: st.VoltageClass || '',
+          zone: (customZones[idx] ?? ((st as any)?.Zone || (st as any)?.zone || '')).trim(),
+          circle: (customCircles[idx] ?? ((st as any)?.Circle || (st as any)?.circle || '')).trim(),
         })),
         dwaNo: dwaNo.trim() || DEFAULT_DWA_NO,
         date: certDate.trim() || DEFAULT_DWA_DATE,
@@ -100,7 +121,8 @@ export const AnnexureModal: React.FC<AnnexureModalProps> = ({
       dwaNo: dwaNo.trim() || DEFAULT_DWA_NO,
       date: certDate.trim() || DEFAULT_DWA_DATE,
       division: activeStation?.Division || '',
-      circle: activeStation?.Circle || '',
+      circle: activeCircle.trim(),
+      zone: activeZone.trim(),
     };
   };
 
@@ -166,6 +188,16 @@ export const AnnexureModal: React.FC<AnnexureModalProps> = ({
 
   const handleReset = () => {
     setCustomDescriptions(prev => {
+      const next = { ...prev };
+      delete next[safeIndex];
+      return next;
+    });
+    setCustomZones(prev => {
+      const next = { ...prev };
+      delete next[safeIndex];
+      return next;
+    });
+    setCustomCircles(prev => {
       const next = { ...prev };
       delete next[safeIndex];
       return next;
@@ -272,6 +304,39 @@ export const AnnexureModal: React.FC<AnnexureModalProps> = ({
           {/* Collapsible Editable Inputs */}
           {showConfig && (
             <View style={styles.configCard}>
+              <View style={styles.inputRow}>
+                <View style={[styles.inputGroup, { flex: 1 }]}>
+                  <Text style={styles.inputLabel}>Zone:</Text>
+                  <TextInput
+                    style={styles.textInput}
+                    value={activeZone}
+                    onChangeText={text => {
+                      setCustomZones(prev => ({
+                        ...prev,
+                        [safeIndex]: text,
+                      }));
+                    }}
+                    placeholder="Zone"
+                    placeholderTextColor="#94A3B8"
+                  />
+                </View>
+                <View style={[styles.inputGroup, { flex: 1 }]}>
+                  <Text style={styles.inputLabel}>Circle:</Text>
+                  <TextInput
+                    style={styles.textInput}
+                    value={activeCircle}
+                    onChangeText={text => {
+                      setCustomCircles(prev => ({
+                        ...prev,
+                        [safeIndex]: text,
+                      }));
+                    }}
+                    placeholder="Circle"
+                    placeholderTextColor="#94A3B8"
+                  />
+                </View>
+              </View>
+
               <View style={styles.inputGroup}>
                 <Text style={styles.inputLabel}>
                   {isBatchMode
@@ -293,7 +358,7 @@ export const AnnexureModal: React.FC<AnnexureModalProps> = ({
                   numberOfLines={3}
                 />
                 <Text style={styles.inputHint}>
-                  Appears after "Sub: Work Completion Certificate for the office of "
+                  Appears after Zone &amp; Circle in "Sub: Work Completion Certificate for the office of ..."
                 </Text>
               </View>
 
@@ -362,7 +427,7 @@ export const AnnexureModal: React.FC<AnnexureModalProps> = ({
               <View style={styles.subjectBlock}>
                 <Text style={styles.docSubjectText}>
                   <Text style={styles.docBold}>Sub: Work Completion Certificate for the office of </Text>
-                  <Text style={styles.docBold}>{activeOfficeDescription}</Text>
+                  <Text style={styles.docBold}>{subjectOfficeText}</Text>
                 </Text>
 
                 <Text style={styles.docRefText}>

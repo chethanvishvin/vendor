@@ -30,6 +30,7 @@ import {
   CompletedStationFile,
 } from '../types';
 import { ensureFileUri } from '../db/sqliteService';
+import { isAnnexureFileType, verifyAnnexurePhoto } from '../services/annexureService';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 
@@ -414,6 +415,26 @@ export const ReUploadScreen: React.FC<ReUploadScreenProps> = ({
           setIsCapturing(true);
           try {
             const rawUri = ensureFileUri(asset.uri);
+
+            if (
+              replacingPhoto &&
+              isAnnexureFileType(
+                replacingPhoto.file.fileTypeId,
+                replacingPhoto.file.fileTypeName,
+              )
+            ) {
+              try {
+                await verifyAnnexurePhoto(rawUri, replacingPhoto.station);
+              } catch (verifyErr: any) {
+                Alert.alert(
+                  'Annexure Verification Failed',
+                  verifyErr?.message ||
+                    'Could not verify station match and blue KPTCL seal on the Annexure-11 photo. Please retake clearly.',
+                );
+                return;
+              }
+            }
+
             const isLarge = (asset.fileSize || 0) > 850 * 1024;
             let finalUri = rawUri;
             let geoTag: GeoTag | null = null;
@@ -463,6 +484,26 @@ export const ReUploadScreen: React.FC<ReUploadScreenProps> = ({
           setIsCapturing(true);
           try {
             const rawUri = ensureFileUri(asset.uri);
+
+            if (
+              replacingPhoto &&
+              isAnnexureFileType(
+                replacingPhoto.file.fileTypeId,
+                replacingPhoto.file.fileTypeName,
+              )
+            ) {
+              try {
+                await verifyAnnexurePhoto(rawUri, replacingPhoto.station);
+              } catch (verifyErr: any) {
+                Alert.alert(
+                  'Annexure Verification Failed',
+                  verifyErr?.message ||
+                    'Could not verify station match and blue KPTCL seal on the Annexure-11 photo. Please retake clearly.',
+                );
+                return;
+              }
+            }
+
             const isLarge = (asset.fileSize || 0) > 850 * 1024;
             let finalUri = rawUri;
             let geoTag: GeoTag | null = null;
