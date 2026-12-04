@@ -321,20 +321,19 @@ class AnnexureVerificationModule(private val reactContext: ReactApplicationConte
         }
 
         // 5. Stage 2: Run YOLOv8n TFLite Seal & Signature Detector (with fallback to heuristic CV if model unavailable)
-        val minCenterY = max(0f, roiRect.top.toFloat() - bitmap.height * 0.03f)
-        val yoloResult = detectYoloSealAndSign(bitmap, minCenterY)
+        val yoloResult = detectYoloSealAndSign(bitmap, roiRect)
 
         if (yoloResult != null) {
             Log.d(
                 "AnnexureVerify",
-                "YOLOv8n result: hasSign=${yoloResult.hasSignature} (conf=${"%.2f".format(yoloResult.bestSignatureConf)}, n=${yoloResult.signatureCount}), hasSeal=${yoloResult.hasSeal} (conf=${"%.2f".format(yoloResult.bestSealConf)}, n=${yoloResult.sealCount}), minCenterY=${minCenterY.toInt()}"
+                "YOLOv8n result: hasSign=${yoloResult.hasSignature} (conf=${"%.2f".format(yoloResult.bestSignatureConf)}, n=${yoloResult.signatureCount}), hasSeal=${yoloResult.hasSeal} (conf=${"%.2f".format(yoloResult.bestSealConf)}, n=${yoloResult.sealCount}), roi=$roiRect"
             )
 
             if (!yoloResult.hasSeal && !yoloResult.hasSignature) {
                 rejectWithVerificationError(
                     promise,
                     "SEAL_AND_SIGN_MISSING",
-                    "Image is not accepted — neither handwritten signature nor seal was detected . Both signature and seal are required."
+                    "Image is not accepted — neither handwritten signature nor seal was detected. Both signature and seal are required."
                 )
                 return
             }
@@ -343,7 +342,7 @@ class AnnexureVerificationModule(private val reactContext: ReactApplicationConte
                 rejectWithVerificationError(
                     promise,
                     "SEAL_NOT_DETECTED",
-                    " seal not detected . A signature alone cannot be accepted — both official seal (round or bar) and signature are required."
+                    "Seal not detected. A signature alone cannot be accepted — both official seal (round or bar) and signature are required."
                 )
                 return
             }
@@ -352,7 +351,7 @@ class AnnexureVerificationModule(private val reactContext: ReactApplicationConte
                 rejectWithVerificationError(
                     promise,
                     "SIGNATURE_NOT_DETECTED",
-                    "Handwritten signature not detected . Both signature and  seal are compulsory — please get it signed and re-upload."
+                    "Handwritten signature not detected. Both signature and seal are compulsory — please get it signed and re-upload."
                 )
                 return
             }
@@ -381,7 +380,7 @@ class AnnexureVerificationModule(private val reactContext: ReactApplicationConte
             rejectWithVerificationError(
                 promise,
                 "INVALID_BACKGROUND",
-                "Image is not good — please place the Annexure-11 flat in clear lighting so the white paper, signature, and  seal are clearly visible."
+                "Image is not good — please place the Annexure-11 flat in clear lighting so the white paper, signature, and seal are clearly visible."
             )
             return
         }
@@ -499,7 +498,7 @@ class AnnexureVerificationModule(private val reactContext: ReactApplicationConte
         val estLineHeight = if (lineCount > 0) max(14, (avgLineHeight / lineCount).toInt()) else max(18, bitmapHeight / 45)
 
         val topY = when {
-            clauseBAnchorBottom > 0 -> max(0, clauseBAnchorBottom - (estLineHeight * 0.25f).toInt())
+            clauseBAnchorBottom > 0 -> clauseBAnchorBottom
             signatureLineTop > 0 -> max(0, signatureLineTop - estLineHeight * 7)
             clauseAOrIntroBottom > 0 -> clauseAOrIntroBottom + estLineHeight * 3
             else -> return null
@@ -1473,27 +1472,42 @@ class AnnexureVerificationModule(private val reactContext: ReactApplicationConte
         return null
     }
 
-    private fun detectYoloSealAndSign(bitmap: Bitmap, minCenterY: Float): YoloVerifyResult? {
+    private fun detectYoloSealAndSign(bitmap: Bitmap, roiRect: Rect): YoloVerifyResult? {
         val interpreter = getOrLoadInterpreter() ?: return null
         return try {
+            val cropLeft = roiRect.left.coerceIn(0, max(0, bitmap.width - 1))
+            val cropTop = roiRect.top.coerceIn(0, max(0, bitmap.height - 1))
+            val cropRight = roiRect.right.coerceIn(min(bitmap.width, cropLeft + 1), bitmap.width)
+            val cropBottom = roiRect.bottom.coerceIn(min(bitmap.height, cropTop + 1), bitmap.height)
+            val cropW = cropRight - cropLeft
+            val cropH = cropBottom - cropTop
+            if (cropW <= 1 || cropH <= 1) return null
+
             val inTensor = interpreter.getInputTensor(0)
             val inShape = inTensor.shape() // [1, inH, inW, 3]
             val inH = if (inShape.size >= 3) inShape[1] else 640
             val inW = if (inShape.size >= 3) inShape[2] else 640
             val inType = inTensor.dataType()
 
-            // Letterbox source bitmap into inW x inH with neutral gray padding (114, 114, 114)
-            val scale = min(inW.toFloat() / bitmap.width.toFloat(), inH.toFloat() / bitmap.height.toFloat())
-            val newW = max(1, (bitmap.width * scale).toInt())
-            val newH = max(1, (bitmap.height * scale).toInt())
+            // Crop upright bitmap to ROI and letterbox into inW x inH with neutral gray padding (114, 114, 114)
+            val roiBitmap = Bitmap.createBitmap(bitmap, cropLeft, cropTop, cropW, cropH)
+            val scale = min(inW.toFloat() / roiBitmap.width.toFloat(), inH.toFloat() / roiBitmap.height.toFloat())
+            val newW = max(1, (roiBitmap.width * scale).toInt())
+            val newH = max(1, (roiBitmap.height * scale).toInt())
             val padX = (inW - newW) / 2f
             val padY = (inH - newH) / 2f
 
             val letterboxed = Bitmap.createBitmap(inW, inH, Bitmap.Config.ARGB_8888)
-            val canvas = Canvas(letterboxed)
-            canvas.drawColor(Color.rgb(114, 114, 114))
-            val dstRect = RectF(padX, padY, padX + newW, padY + newH)
-            canvas.drawBitmap(bitmap, null, dstRect, Paint(Paint.FILTER_BITMAP_FLAG))
+            try {
+                val canvas = Canvas(letterboxed)
+                canvas.drawColor(Color.rgb(114, 114, 114))
+                val dstRect = RectF(padX, padY, padX + newW, padY + newH)
+                canvas.drawBitmap(roiBitmap, null, dstRect, Paint(Paint.FILTER_BITMAP_FLAG))
+            } finally {
+                if (!roiBitmap.isRecycled) {
+                    roiBitmap.recycle()
+                }
+            }
 
             val imgPixels = IntArray(inW * inH)
             letterboxed.getPixels(imgPixels, 0, inW, 0, 0, inW, inH)
@@ -1514,14 +1528,16 @@ class AnnexureVerificationModule(private val reactContext: ReactApplicationConte
                     val q = inTensor.quantizationParams()
                     val qScale = if (q.scale > 0f) q.scale else (1f / 255f)
                     val qZero = q.zeroPoint
+                    val minQ = if (inType == DataType.INT8) -128 else 0
+                    val maxQ = if (inType == DataType.INT8) 127 else 255
                     val buf = ByteBuffer.allocateDirect(inW * inH * 3).order(ByteOrder.nativeOrder())
                     for (px in imgPixels) {
                         val rf = Color.red(px) / 255f
                         val gf = Color.green(px) / 255f
                         val bf = Color.blue(px) / 255f
-                        buf.put(((rf / qScale) + qZero).toInt().coerceIn(0, 255).toByte())
-                        buf.put(((gf / qScale) + qZero).toInt().coerceIn(0, 255).toByte())
-                        buf.put(((bf / qScale) + qZero).toInt().coerceIn(0, 255).toByte())
+                        buf.put(((rf / qScale) + qZero).toInt().coerceIn(minQ, maxQ).toByte())
+                        buf.put(((gf / qScale) + qZero).toInt().coerceIn(minQ, maxQ).toByte())
+                        buf.put(((bf / qScale) + qZero).toInt().coerceIn(minQ, maxQ).toByte())
                     }
                     buf.rewind()
                     buf
@@ -1578,24 +1594,25 @@ class AnnexureVerificationModule(private val reactContext: ReactApplicationConte
                 }
             }
 
+            val confThreshold = 0.45f
+
             // Detect whether model outputs normalized [0..1] coords or pixel [0..inW] coords
             var maxBoxCoord = 0f
             for (i in 0 until numAnchors) {
                 val s0 = readVal(i, 4)
                 val s1 = readVal(i, 5)
-                if (s0 >= 0.15f || s1 >= 0.15f) {
+                if (s0 >= confThreshold || s1 >= confThreshold) {
                     maxBoxCoord = max(maxBoxCoord, max(readVal(i, 2), readVal(i, 3)))
                 }
             }
             val coordsNormalized = maxBoxCoord <= 2.0f
 
-            val confThreshold = 0.25f
             val candidates = mutableListOf<YoloBox>()
 
             for (i in 0 until numAnchors) {
                 val sigScore = readVal(i, 4)
                 val sealScore = readVal(i, 5)
-                if (sigScore < confThreshold && sealScore < confThreshold) continue
+                if (max(sigScore, sealScore) < confThreshold) continue
 
                 var cx = readVal(i, 0)
                 var cy = readVal(i, 1)
@@ -1609,27 +1626,41 @@ class AnnexureVerificationModule(private val reactContext: ReactApplicationConte
                     bh *= inH.toFloat()
                 }
 
-                // Un-letterbox to original bitmap pixel space
-                val origCx = (cx - padX) / scale
-                val origCy = (cy - padY) / scale
-                val origW = bw / scale
-                val origH = bh / scale
+                // Un-letterbox back to cropped ROI space, then offset to upright bitmap pixel space
+                val roiCx = (cx - padX) / scale
+                val roiCy = (cy - padY) / scale
+                val roiW = bw / scale
+                val roiH = bh / scale
 
-                val left = origCx - origW * 0.5f
-                val top = origCy - origH * 0.5f
-                val right = origCx + origW * 0.5f
-                val bottom = origCy + origH * 0.5f
+                val left = cropLeft + roiCx - roiW * 0.5f
+                val top = cropTop + roiCy - roiH * 0.5f
+                val right = cropLeft + roiCx + roiW * 0.5f
+                val bottom = cropTop + roiCy + roiH * 0.5f
 
-                if (sigScore >= confThreshold) {
+                if (sigScore >= sealScore) {
                     candidates.add(YoloBox(0, sigScore, left, top, right, bottom))
-                }
-                if (sealScore >= confThreshold) {
+                } else {
                     candidates.add(YoloBox(1, sealScore, left, top, right, bottom))
                 }
             }
 
-            val sigBoxes = applyNms(candidates.filter { it.classId == 0 && it.centerY >= minCenterY }, 0.45f)
-            val sealBoxes = applyNms(candidates.filter { it.classId == 1 && it.centerY >= minCenterY }, 0.45f)
+            val rawSigBoxes = applyNms(candidates.filter { it.classId == 0 }, 0.45f)
+            val rawSealBoxes = applyNms(candidates.filter { it.classId == 1 }, 0.45f)
+
+            // Cross-class IoU suppression (0.70): block duplicate boxes on one object while keeping overlapping seal + signature
+            val combinedBoxes = (rawSigBoxes + rawSealBoxes).sortedByDescending { it.conf }
+            val filteredBoxes = mutableListOf<YoloBox>()
+            for (box in combinedBoxes) {
+                val suppressed = filteredBoxes.any { kept ->
+                    kept.classId != box.classId && computeIoU(box, kept) > 0.70f
+                }
+                if (!suppressed) {
+                    filteredBoxes.add(box)
+                }
+            }
+
+            val sigBoxes = filteredBoxes.filter { it.classId == 0 }
+            val sealBoxes = filteredBoxes.filter { it.classId == 1 }
 
             val bestSigConf = sigBoxes.maxOfOrNull { it.conf } ?: 0f
             val bestSealConf = sealBoxes.maxOfOrNull { it.conf } ?: 0f
