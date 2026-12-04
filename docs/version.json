@@ -1,8 +1,8 @@
 {
-  "versionCode": 14,
-  "versionName": "2.4",
+  "versionCode": 15,
+  "versionName": "2.5",
   "mandatory": true,
-  "releaseNotes": "Vendor app version 2.4",
+  "releaseNotes": "Vendor app version 2.5",
   "apkUrl": "https://github.com/chethanvishvin/vendor/releases/latest/download/vendor-release.apk",
-  "sha256": "7965015c6ec588afcd21cfe517f52f3e37431f430650b23c43e05e5eb9129ddc"
+  "sha256": "81bc4d7cc1e8e7df95b8232d47712fb55b24f8ddfa94a6809cf74a57430397fd"
 }
